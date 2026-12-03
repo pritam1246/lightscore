@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Play an image as sound: a color-to-melody reading and a spectral scan, in the browser.">
+<meta name="description" content="Play an image as sound: a color-to-melody reading, a spectral scan and a live sonic flashlight, in the browser.">
 <meta charset="utf-8">
 <title>Lightscore</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -87,7 +87,8 @@ header p { margin: 0; color: var(--muted); max-width: 62ch; text-wrap: pretty; }
 .upload { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .btn { appearance: none; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 8px; padding: 7px 12px; font: 500 13px var(--font-body); cursor: pointer; }
 .btn:hover { border-color: var(--accent); }
-.segs { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
+.stage.flash .play, .stage.flash .time, .stage.flash #loopLabel { display: none; }
+.segs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
 label.seg { position: relative; text-align: center; padding: 8px 6px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); }
 label.seg input { position: absolute; opacity: 0; pointer-events: none; }
 label.seg:has(input:checked) { background: var(--panel); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12), 0 0 0 1px var(--line); }
@@ -126,7 +127,7 @@ body { margin: 0; }
           <svg id="playIcon" viewBox="0 0 14 14"><path d="M2 1l11 6-11 6z"/></svg><span id="playText">Play</span>
         </button>
         <span class="time" id="time">0.00 / 8.00 s</span>
-        <label class="inline"><input type="checkbox" id="loop" checked> Loop</label>
+        <label class="inline" id="loopLabel"><input type="checkbox" id="loop" checked> Loop</label>
         <label class="inline">Vol <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7"></label>
         <span class="status" id="status">Ready</span>
       </div>
@@ -148,14 +149,15 @@ body { margin: 0; }
       <div class="group">
         <div class="label">Reading</div>
         <div class="segs" role="radiogroup" aria-label="Sonification mode">
-          <label class="seg"><input type="radio" name="mode" id="modeColor" value="color" checked>Color melody</label>
-          <label class="seg"><input type="radio" name="mode" id="modeSpectral" value="spectral">Spectral scan</label>
+          <label class="seg"><input type="radio" name="mode" id="modeColor" value="color" checked>Melody</label>
+          <label class="seg"><input type="radio" name="mode" id="modeSpectral" value="spectral">Spectral</label>
+          <label class="seg"><input type="radio" name="mode" id="modeFlash" value="flash">Flashlight</label>
         </div>
-        <div class="field"><label for="dur">Length</label><output id="durOut"></output><input type="range" id="dur" min="2" max="24" step="0.5" value="8"></div>
+        <div class="field" id="durField"><label for="dur">Length</label><output id="durOut"></output><input type="range" id="dur" min="2" max="24" step="0.5" value="8"></div>
       </div>
 
-      <div class="group" id="colorGroup">
-        <div class="label">Color melody</div>
+      <div class="group" id="keyGroup">
+        <div class="label">Key and scale</div>
         <div class="row2">
           <div><label class="hint" for="root">Key</label><select id="root"></select></div>
           <div><label class="hint" for="scale">Scale</label><select id="scale">
@@ -168,6 +170,10 @@ body { margin: 0; }
             <option value="chromatic">Chromatic</option>
           </select></div>
         </div>
+      </div>
+
+      <div class="group" id="colorGroup">
+        <div class="label">Color melody</div>
         <div class="field"><label for="steps">Steps across</label><output id="stepsOut"></output><input type="range" id="steps" min="8" max="64" step="1" value="32"></div>
         <div class="field"><label for="voices">Voices (rows)</label><output id="voicesOut"></output><input type="range" id="voices" min="1" max="6" step="1" value="4"></div>
         <div class="field"><label for="thresh">Rest when darker than</label><output id="threshOut"></output><input type="range" id="thresh" min="0" max="0.6" step="0.01" value="0.15"></div>
@@ -181,6 +187,13 @@ body { margin: 0; }
         <div class="field"><label for="hi">Top pitch</label><output id="hiOut"></output><input type="range" id="hi" min="1000" max="12000" step="100" value="6000"></div>
         <div class="field"><label for="gamma">Contrast</label><output id="gammaOut"></output><input type="range" id="gamma" min="0.5" max="4" step="0.1" value="1.8"></div>
         <label class="check"><input type="checkbox" id="invert"> Dark is loud (for dark ink on light paper)</label>
+      </div>
+
+      <div class="group" id="flashGroup" hidden>
+        <div class="label">Sonic flashlight</div>
+        <div class="field"><label for="beam">Beam size</label><output id="beamOut"></output><input type="range" id="beam" min="3" max="40" step="1" value="12"></div>
+        <label class="check"><input type="checkbox" id="texture" checked> Busy detail adds hiss</label>
+        <p class="hint">Click the image once to switch sound on, then move over it. Arrow keys move the beam too.</p>
       </div>
 
       <div class="group">
@@ -205,7 +218,10 @@ const SCALES = {
 const SCALE_NAME = { majpent:"major pentatonic", minpent:"minor pentatonic", major:"major", minor:"natural minor", dorian:"Dorian", hirajoshi:"Hirajōshi", chromatic:"chromatic" };
 
 const S = { mode:"color", dur:8, bands:72, lo:90, hi:6000, gamma:1.8, invert:false,
-            scale:"majpent", root:0, steps:32, voices:4, thresh:0.15, tie:true, loop:true, vol:0.7 };
+            scale:"majpent", root:0, steps:32, voices:4, thresh:0.15, tie:true, loop:true, vol:0.7,
+            beam:12, texture:true };
+const F = { x:0.5, y:0.5, inside:false, cell:null };
+let fl = null;
 
 let img = null, pix = null, preset = "sunset";
 let chans = null, specAmps = null, grid = null;
@@ -410,9 +426,73 @@ function renderColor(){
   return finish(L,R);
 }
 
+// ---------- sonic flashlight (live synth) ----------
+function ensureFlash(){
+  ensureCtx(); if (actx.state==="suspended") actx.resume();
+  if (fl) return;
+  const mk = (type) => { const o=actx.createOscillator(); o.type=type; return o; };
+  const o1=mk("sawtooth"), o2=mk("sine"), o3=mk("triangle");
+  const m1=actx.createGain(), m2=actx.createGain(), m3=actx.createGain();
+  m1.gain.value=0.3; m2.gain.value=0.6; m3.gain.value=0.3;
+  const filt=actx.createBiquadFilter(); filt.type="lowpass"; filt.Q.value=3; filt.frequency.value=1200;
+  const g=actx.createGain(); g.gain.value=0;
+  const pan = actx.createStereoPanner ? actx.createStereoPanner() : actx.createGain();
+  const nbuf=actx.createBuffer(1, actx.sampleRate, actx.sampleRate), nd=nbuf.getChannelData(0);
+  for (let i=0;i<nd.length;i++) nd[i]=Math.random()*2-1;
+  const noise=actx.createBufferSource(); noise.buffer=nbuf; noise.loop=true;
+  const nf=actx.createBiquadFilter(); nf.type="bandpass"; nf.Q.value=1.2;
+  const ng=actx.createGain(); ng.gain.value=0;
+  o1.connect(m1); o2.connect(m2); o3.connect(m3); m1.connect(filt); m2.connect(filt); m3.connect(filt);
+  filt.connect(g); g.connect(pan); noise.connect(nf); nf.connect(ng); ng.connect(pan); pan.connect(master);
+  [o1,o2,o3,noise].forEach(n=>n.start());
+  fl = { o1,o2,o3,m1,filt,g,pan,nf,ng };
+}
+function flashUpdate(){
+  if (!pix) return;
+  const aspect = img ? img.width/img.height : AW/AH;
+  const b = S.beam/320, rx = Math.max(1, b*AW), ry = Math.max(1, b*AH*aspect);
+  const cx = F.x*AW, cy = F.y*AH;
+  let r=0,g=0,bb=0,n=0,ls=0,ls2=0;
+  for (let y=Math.max(0,Math.floor(cy-ry)); y<Math.min(AH,Math.ceil(cy+ry)); y++){
+    for (let x=Math.max(0,Math.floor(cx-rx)); x<Math.min(AW,Math.ceil(cx+rx)); x++){
+      const dx=(x+0.5-cx)/rx, dy=(y+0.5-cy)/ry; if (dx*dx+dy*dy>1) continue;
+      const i=(y*AW+x)*4, lum=(0.2126*pix[i]+0.7152*pix[i+1]+0.0722*pix[i+2])/255;
+      r+=pix[i]; g+=pix[i+1]; bb+=pix[i+2]; ls+=lum; ls2+=lum*lum; n++;
+    }
+  }
+  if (!n){ const i=(Math.min(AH-1,cy|0)*AW+Math.min(AW-1,cx|0))*4; r=pix[i]; g=pix[i+1]; bb=pix[i+2]; ls=(r+g+bb)/765; ls2=ls*ls; n=1; }
+  r/=n; g/=n; bb/=n;
+  const mean=ls/n, tex=Math.sqrt(Math.max(0, ls2/n - mean*mean));
+  const [h,sat,l,val] = rgb2hsl(r,g,bb);
+  const tones=scaleTones(), len=SCALES[S.scale].length+1;
+  const start=Math.round((1-F.y)*(tones.length-len));
+  let deg = sat < 0.15 ? Math.floor(l*len) : Math.floor(h/360*len);
+  deg = Math.max(0, Math.min(len-1, deg));
+  const midi = tones[Math.max(0, Math.min(tones.length-1, start+deg))];
+  F.cell = { r,g,b:bb, midi, val, sat, tex };
+  if (!fl) return;
+  const t=actx.currentTime, f=mtof(midi), on = F.inside && S.mode==="flash";
+  for (const [o,m] of [[fl.o1,1],[fl.o2,1],[fl.o3,0.5]]) o.frequency.setTargetAtTime(f*m, t, 0.03);
+  fl.m1.gain.setTargetAtTime(0.1 + 0.7*sat, t, 0.05);
+  fl.filt.frequency.setTargetAtTime(Math.min(16000, f*(1.5 + sat*12)), t, 0.05);
+  fl.g.gain.setTargetAtTime(on ? 0.03 + 0.32*Math.pow(val,1.2) : 0, t, on ? 0.04 : 0.08);
+  if (fl.pan.pan) fl.pan.pan.setTargetAtTime((F.x*2-1)*0.9, t, 0.05);
+  fl.nf.frequency.setTargetAtTime(Math.min(12000, f*4), t, 0.05);
+  fl.ng.gain.setTargetAtTime(on && S.texture ? Math.min(0.3, tex*1.4) * (0.4+val) : 0, t, 0.05);
+}
+function flashFromEvent(e){
+  const rc=overlay.getBoundingClientRect();
+  F.x=Math.max(0,Math.min(1,(e.clientX-rc.left)/rc.width));
+  F.y=Math.max(0,Math.min(1,(e.clientY-rc.top)/rc.height));
+}
+
 let renderTimer=null;
 function render(now){
   clearTimeout(renderTimer);
+  if (S.mode==="flash"){
+    $("status").textContent = "Live: move over the image";
+    updateMap(); flashUpdate(); lastNowKey=""; return;
+  }
   $("status").textContent="Rendering…";
   renderTimer = setTimeout(() => {
     const t0=performance.now();
@@ -456,7 +536,7 @@ function play(frac){
   setPlayUI();
 }
 function pause(){ offsetFrac = position(); stopSrc(); playing=false; setPlayUI(); }
-function toggle(){ playing ? pause() : play(offsetFrac); }
+function toggle(){ if (S.mode==="flash") return; playing ? pause() : play(offsetFrac); }
 function setPlayUI(){
   $("playText").textContent = playing ? "Pause" : "Play";
   $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
@@ -476,6 +556,27 @@ function layoutView(){
 function drawOverlay(frac){
   const W=overlay.width, H=overlay.height, dpr=window.devicePixelRatio||1, ph=css("--playhead");
   og.clearRect(0,0,W,H);
+  if (S.mode==="flash"){
+    if (!F.inside){
+      const msg = fl && actx.state==="running" ? "Move over the image" : "Click the image to switch sound on";
+      og.font=`600 ${14*dpr}px ${css("--font-body")}`; og.textAlign="center"; og.textBaseline="middle";
+      const tw=og.measureText(msg).width+28*dpr;
+      og.fillStyle="rgba(10,12,18,.72)"; og.beginPath(); og.roundRect ? og.roundRect(W/2-tw/2, H/2-18*dpr, tw, 36*dpr, 18*dpr) : og.rect(W/2-tw/2, H/2-18*dpr, tw, 36*dpr); og.fill();
+      og.fillStyle="#fff"; og.fillText(msg, W/2, H/2+dpr);
+      return;
+    }
+    const cx=F.x*W, cy=F.y*H, rad=Math.max(4*dpr, S.beam/320*W);
+    og.fillStyle="rgba(0,0,0,.5)"; og.beginPath(); og.rect(0,0,W,H); og.arc(cx,cy,rad,0,Math.PI*2); og.fill("evenodd");
+    og.strokeStyle=ph; og.lineWidth=2.5*dpr; og.beginPath(); og.arc(cx,cy,rad,0,Math.PI*2); og.stroke();
+    if (F.cell){
+      const label=noteName(F.cell.midi);
+      og.font=`600 ${12*dpr}px ${css("--font-mono")}`; og.textAlign="center"; og.textBaseline="middle";
+      const tw=og.measureText(label).width+10*dpr, ly = cy-rad-14*dpr < 12*dpr ? cy+rad+14*dpr : cy-rad-14*dpr;
+      og.fillStyle="rgba(0,0,0,.7)"; og.fillRect(cx-tw/2, ly-9*dpr, tw, 18*dpr);
+      og.fillStyle="#fff"; og.fillText(label, cx, ly+dpr*0.5);
+    }
+    return;
+  }
   if (S.mode==="color" && grid){
     const St=grid.length, V=grid[0].length, cw=W/St, ch=H/V, cur=Math.min(St-1, Math.floor(frac*St));
     og.lineWidth=1*dpr; og.strokeStyle="rgba(0,0,0,.28)";
@@ -515,7 +616,7 @@ function drawScope(){
   const axisH=14*dpr, h=H-axisH, accent=css("--playhead");
   sg.fillStyle="rgba(255,255,255,.08)"; sg.fillRect(0,h-1,W,1);
   const bars=Math.max(24, Math.floor(W/(5*dpr))), bw=W/bars;
-  if (analyser && playing){
+  if (analyser && (playing || (S.mode==="flash" && F.inside))){
     analyser.getByteFrequencyData(fbuf);
     const nyq=actx.sampleRate/2, nb=fbuf.length;
     for (let i=0;i<bars;i++){
@@ -536,6 +637,16 @@ function drawScope(){
 let lastNowKey="";
 function updateNow(frac){
   const box=$("now"); let key, html;
+  if (S.mode==="flash"){
+    const c=F.cell;
+    key = !F.inside || !c ? "f-off" : `f${c.midi}-${Math.round(c.val*20)}-${Math.round(c.tex*20)}-${Math.round(F.x*10)}`;
+    if (key===lastNowKey) return;
+    html = !F.inside || !c ? `<span class="nowlabel">Flashlight</span><span class="chip rest">silent</span>` :
+      `<span class="nowlabel">Under the beam</span><span class="chip"><i style="background:rgb(${c.r|0},${c.g|0},${c.b|0})"></i>${noteName(c.midi)}</span>` +
+      `<span class="chip">light ${Math.round(c.val*100)}%</span><span class="chip">detail ${Math.round(Math.min(1,c.tex*4)*100)}%</span>` +
+      `<span class="chip">${F.x<0.4?"left":F.x>0.6?"right":"centre"}</span>`;
+    lastNowKey=key; box.innerHTML=html; return;
+  }
   if (S.mode==="color" && grid){
     const St=grid.length, cur=Math.min(St-1, Math.floor(frac*St)); key="c"+cur+"-"+St+"-"+grid[0].length;
     if (key===lastNowKey) return;
@@ -560,7 +671,17 @@ function tick(){
 
 function updateMap(){
   const dl=$("map"); let rows;
-  if (S.mode==="spectral"){
+  if (S.mode==="flash"){
+    rows = [
+      ["beam → sound", "the area under the beam plays continuously while you move"],
+      ["y → register", "top of the image is high, bottom is low"],
+      ["hue → note", `colour wheel mapped onto ${NOTE[S.root]} ${SCALE_NAME[S.scale]}; greys use lightness instead`],
+      ["light → volume", "bright areas are loud, dark areas are quiet"],
+      ["saturation → tone", "vivid colours sound brighter and buzzier"],
+      ["x → pan", "left of the image plays in your left ear"],
+    ];
+    if (S.texture) rows.push(["detail → hiss", "edges and busy texture add noise"]);
+  } else if (S.mode==="spectral"){
     rows = [
       ["x → time", `left to right over ${S.dur} s`],
       ["y → pitch", `${fmtHz(S.lo)} at the bottom to ${fmtHz(Math.max(S.hi,S.lo*1.5))} at the top, ${S.bands} sine tones on a log scale`],
@@ -599,6 +720,8 @@ function init(){
   bindRange("lo","lo",fmtHz);
   bindRange("hi","hi",fmtHz);
   bindRange("gamma","gamma",v=>v.toFixed(1));
+  bindRange("beam","beam",v=>v,parseInt);
+  $("texture").addEventListener("change",e=>{ S.texture=e.target.checked; render(); });
   $("tie").addEventListener("change",e=>{ S.tie=e.target.checked; render(); });
   $("invert").addEventListener("change",e=>{ S.invert=e.target.checked; render(); });
   $("loop").addEventListener("change",e=>{ const f=position(); S.loop=e.target.checked; if(src){ src.loop=S.loop; if(playing) play(f);} });
@@ -606,10 +729,23 @@ function init(){
   document.querySelectorAll('input[name="mode"]').forEach(r=>r.addEventListener("change",()=>{
     S.mode=document.querySelector('input[name="mode"]:checked').value;
     $("colorGroup").hidden = S.mode!=="color"; $("specGroup").hidden = S.mode!=="spectral";
+    $("flashGroup").hidden = S.mode!=="flash"; $("keyGroup").hidden = S.mode==="spectral";
+    $("durField").hidden = S.mode==="flash";
+    document.querySelector(".stage").classList.toggle("flash", S.mode==="flash");
+    if (S.mode==="flash"){ if (playing) pause(); } else { F.inside=false; flashUpdate(); }
     lastNowKey=""; render(true);
   }));
   $("play").addEventListener("click",toggle);
   document.addEventListener("keydown",e=>{
+    if (S.mode==="flash" && /^Arrow/.test(e.key)){
+      const t=e.target; if (t.closest && t.closest("input, select")) return;
+      e.preventDefault(); ensureFlash();
+      const step = e.shiftKey ? 0.06 : 0.02;
+      if (e.key==="ArrowLeft") F.x=Math.max(0,F.x-step); if (e.key==="ArrowRight") F.x=Math.min(1,F.x+step);
+      if (e.key==="ArrowUp") F.y=Math.max(0,F.y-step); if (e.key==="ArrowDown") F.y=Math.min(1,F.y+step);
+      F.inside=true; flashUpdate(); return;
+    }
+    if (S.mode==="flash" && e.key==="Escape"){ F.inside=false; flashUpdate(); return; }
     if (e.code!=="Space") return;
     const t=e.target; if (t.closest && t.closest("button, select, input[type=checkbox], input[type=radio], label")) return;
     e.preventDefault(); toggle();
@@ -623,9 +759,14 @@ function init(){
   document.addEventListener("paste",e=>{ for (const it of e.clipboardData?.items||[]) if (it.type.startsWith("image/")){ loadFile(it.getAsFile()); break; } });
   let seeking=false;
   const seek=e=>{ const r=overlay.getBoundingClientRect(); const f=Math.max(0,Math.min(0.999,(e.clientX-r.left)/r.width)); if(playing) play(f); else { offsetFrac=f; } lastNowKey=""; };
-  overlay.addEventListener("pointerdown",e=>{ seeking=true; overlay.setPointerCapture(e.pointerId); seek(e); });
-  overlay.addEventListener("pointermove",e=>{ if(seeking) seek(e); });
-  overlay.addEventListener("pointerup",()=>{ seeking=false; });
+  overlay.addEventListener("pointerdown",e=>{
+    if (S.mode==="flash"){ ensureFlash(); flashFromEvent(e); F.inside=true; flashUpdate(); return; }
+    seeking=true; overlay.setPointerCapture(e.pointerId); seek(e); });
+  overlay.addEventListener("pointermove",e=>{
+    if (S.mode==="flash"){ if (e.pointerType==="mouse" || e.buttons){ flashFromEvent(e); F.inside=true; flashUpdate(); } return; }
+    if(seeking) seek(e); });
+  overlay.addEventListener("pointerup",e=>{ seeking=false; if (S.mode==="flash" && e.pointerType!=="mouse"){ F.inside=false; flashUpdate(); } });
+  overlay.addEventListener("pointerleave",()=>{ if (S.mode==="flash"){ F.inside=false; flashUpdate(); } });
   new ResizeObserver(()=>layoutView()).observe(wrap);
   window.addEventListener("resize", layoutView);
 
