@@ -67,6 +67,16 @@ header p { margin: 0; color: var(--muted); max-width: 62ch; text-wrap: pretty; }
 .inline { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #b9c0cf; }
 .inline input[type=range] { width: 90px; }
 
+.downloads { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.dl { appearance: none; border: 1px solid #2d3445; background: #181d29; color: #dfe3ec; border-radius: 8px; padding: 7px 12px; font: 500 13px var(--font-body); cursor: pointer; display: inline-flex; gap: 7px; align-items: center; }
+.dl svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.dl small { color: #8a93a8; font-size: 11px; }
+.dl:hover:not(:disabled) { border-color: var(--playhead); }
+.dl:disabled { opacity: .45; cursor: not-allowed; }
+.dl.rec { color: #ff9a8c; }
+.dl.rec.on { background: #5a1d1d; color: #fff; border-color: #ff6b5b; }
+.dl.busy { border-color: var(--playhead); color: var(--playhead); }
+.dlnote { font-size: 12px; color: #7f889b; }
 .scopebox { position: relative; }
 #scope { width: 100%; height: 84px; display: block; }
 .now { display: flex; flex-wrap: wrap; gap: 6px; min-height: 30px; align-items: center; }
@@ -130,6 +140,12 @@ body { margin: 0; }
         <label class="inline" id="loopLabel"><input type="checkbox" id="loop" checked> Loop</label>
         <label class="inline">Vol <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7"></label>
         <span class="status" id="status">Ready</span>
+      </div>
+      <div class="downloads">
+        <button class="dl rec" id="recBtn" type="button" hidden>● Record</button>
+        <button class="dl" id="dlVideo" type="button"><svg viewBox="0 0 14 14"><path d="M7 1.5v8M3.5 6.5 7 10l3.5-3.5M2 12.5h10"/></svg>Download video <small>image + sound</small></button>
+        <button class="dl" id="dlAudio" type="button"><svg viewBox="0 0 14 14"><path d="M7 1.5v8M3.5 6.5 7 10l3.5-3.5M2 12.5h10"/></svg>Download sound <small>WAV</small></button>
+        <span class="dlnote" id="dlNote">Video is recorded in real time, so keep this tab open while it runs.</span>
       </div>
       <div class="scopebox"><canvas id="scope" aria-label="Live spectrum, 40 Hz to 10 kHz"></canvas></div>
       <div class="now" id="now" aria-live="off"></div>
@@ -223,7 +239,8 @@ const S = { mode:"color", dur:8, bands:72, lo:90, hi:6000, gamma:1.8, invert:fal
 const F = { x:0.5, y:0.5, inside:false, cell:null };
 let fl = null;
 
-let img = null, pix = null, preset = "sunset";
+let img = null, pix = null, preset = "sunset", imgName = "sunset";
+let bus = null, recDest = null;
 let chans = null, specAmps = null, grid = null;
 let actx = null, master = null, analyser = null, fbuf = null, abuf = null;
 let src = null, playing = false, startAt = 0, offsetFrac = 0;
@@ -302,7 +319,7 @@ function buildPresetButtons(){
     const b=document.createElement("button"); b.type="button"; b.className="preset"; b.dataset.key=key;
     const c=document.createElement("canvas"); c.width=160; c.height=90; c.getContext("2d").drawImage(presetCanvas(key),0,0,160,90);
     const t=document.createElement("span"); t.textContent=PRESETS[key].name;
-    b.append(c,t); b.addEventListener("click",()=>{ preset=key; markPreset(); setImage(presetCanvas(key)); });
+    b.append(c,t); b.addEventListener("click",()=>{ preset=key; imgName=key; markPreset(); setImage(presetCanvas(key)); });
     box.append(b);
   }
 }
@@ -327,7 +344,9 @@ function setImage(source){
 function loadFile(file){
   if (!file || !file.type.startsWith("image/")) { $("status").textContent = "That file isn't an image"; return; }
   const url = URL.createObjectURL(file), im = new Image();
-  im.onload = () => { preset = null; markPreset(); setImage(im); URL.revokeObjectURL(url); };
+  im.onload = () => {
+    preset = null; imgName = (file.name||"image").replace(/\.[^.]+$/,"").replace(/[^\w-]+/g,"-").slice(0,40) || "image";
+    markPreset(); setImage(im); URL.revokeObjectURL(url); };
   im.onerror = () => { $("status").textContent = "Couldn't read that image"; };
   im.src = url;
 }
@@ -443,7 +462,7 @@ function ensureFlash(){
   const nf=actx.createBiquadFilter(); nf.type="bandpass"; nf.Q.value=1.2;
   const ng=actx.createGain(); ng.gain.value=0;
   o1.connect(m1); o2.connect(m2); o3.connect(m3); m1.connect(filt); m2.connect(filt); m3.connect(filt);
-  filt.connect(g); g.connect(pan); noise.connect(nf); nf.connect(ng); ng.connect(pan); pan.connect(master);
+  filt.connect(g); g.connect(pan); noise.connect(nf); nf.connect(ng); ng.connect(pan); pan.connect(bus);
   [o1,o2,o3,noise].forEach(n=>n.start());
   fl = { o1,o2,o3,m1,filt,g,pan,nf,ng };
 }
@@ -491,7 +510,7 @@ function render(now){
   clearTimeout(renderTimer);
   if (S.mode==="flash"){
     $("status").textContent = "Live: move over the image";
-    updateMap(); flashUpdate(); lastNowKey=""; return;
+    updateMap(); flashUpdate(); lastNowKey=""; updateDownloadUI(); return;
   }
   $("status").textContent="Rendering…";
   renderTimer = setTimeout(() => {
@@ -500,7 +519,7 @@ function render(now){
     abuf = null;
     const ms = Math.round(performance.now()-t0);
     $("status").textContent = S.mode==="spectral" ? `${S.bands} bands · ${ms} ms` : `${S.steps}×${S.voices} notes · ${ms} ms`;
-    updateMap();
+    updateMap(); updateDownloadUI();
     if (playing) play(position());
   }, now ? 0 : 140);
 }
@@ -512,7 +531,8 @@ function ensureCtx(){
   master = actx.createGain(); master.gain.value = S.vol;
   analyser = actx.createAnalyser(); analyser.fftSize = 4096; analyser.smoothingTimeConstant = 0.72;
   fbuf = new Uint8Array(analyser.frequencyBinCount);
-  master.connect(analyser); analyser.connect(actx.destination);
+  bus = actx.createGain(); bus.connect(analyser); analyser.connect(master); master.connect(actx.destination);
+  if (actx.createMediaStreamDestination){ recDest = actx.createMediaStreamDestination(); bus.connect(recDest); }
 }
 function getBuffer(){
   if (!abuf && chans){ abuf = actx.createBuffer(2, chans[0].length, SR); abuf.copyToChannel(chans[0],0); abuf.copyToChannel(chans[1],1); }
@@ -530,13 +550,13 @@ function play(frac){
   const buf = getBuffer(); if (!buf) return;
   stopSrc();
   frac = Math.max(0, Math.min(0.999, frac||0));
-  const s = actx.createBufferSource(); s.buffer = buf; s.loop = S.loop; s.connect(master);
+  const s = actx.createBufferSource(); s.buffer = buf; s.loop = S.loop && !REC.exporting; s.connect(bus);
   s.start(0, frac*buf.duration); startAt = actx.currentTime - frac*S.dur; src = s; playing = true;
   s.onended = () => { if (src===s){ playing=false; offsetFrac=0; src=null; setPlayUI(); } };
   setPlayUI();
 }
 function pause(){ offsetFrac = position(); stopSrc(); playing=false; setPlayUI(); }
-function toggle(){ if (S.mode==="flash") return; playing ? pause() : play(offsetFrac); }
+function toggle(){ if (S.mode==="flash" || REC.active) return; playing ? pause() : play(offsetFrac); }
 function setPlayUI(){
   $("playText").textContent = playing ? "Pause" : "Play";
   $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
@@ -662,11 +682,155 @@ function updateNow(frac){
   } else return;
   lastNowKey=key; box.innerHTML=html;
 }
+// ---------- downloads ----------
+const REC = { active:false, exporting:false, cancelled:false, mr:null, amr:null, timer:null, t0:0, take:null, canvas:null, g:null, ih:0 };
+const VTYPES = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2","video/mp4","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"];
+const ATYPES = ["audio/mp4","audio/webm;codecs=opus","audio/webm","audio/ogg"];
+const canRecord = !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
+function pickType(list){ for (const t of list) if (MediaRecorder.isTypeSupported(t)) return t; return ""; }
+const extOf = (type, audio) => /mp4/.test(type) ? (audio ? "m4a" : "mp4") : /ogg/.test(type) ? "ogg" : "webm";
+function fileBase(){ return `lightscore-${imgName}-${S.mode==="color"?"melody":S.mode==="spectral"?"spectral":"flashlight"}`; }
+
+function saveBlob(blob, name){
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 20000);
+}
+function wavBlob(L, R, sr){
+  const n=L.length, v=new DataView(new ArrayBuffer(44+n*4));
+  const w=(o,s)=>{ for (let i=0;i<s.length;i++) v.setUint8(o+i, s.charCodeAt(i)); };
+  w(0,"RIFF"); v.setUint32(4,36+n*4,true); w(8,"WAVE"); w(12,"fmt "); v.setUint32(16,16,true);
+  v.setUint16(20,1,true); v.setUint16(22,2,true); v.setUint32(24,sr,true); v.setUint32(28,sr*4,true);
+  v.setUint16(32,4,true); v.setUint16(34,16,true); w(36,"data"); v.setUint32(40,n*4,true);
+  let o=44;
+  for (let i=0;i<n;i++){ for (const ch of [L,R]){ const s=Math.max(-1,Math.min(1,ch[i])); v.setInt16(o, s<0 ? s*0x8000 : s*0x7fff, true); o+=2; } }
+  return new Blob([v.buffer], { type:"audio/wav" });
+}
+
+function setupComposite(){
+  const aspect=img.width/img.height; let w=1280, ih=Math.round(w/aspect);
+  if (ih>1080){ ih=1080; w=Math.round(ih*aspect); }
+  w-=w%2; ih-=ih%2; const sh=Math.max(96, Math.round(w*0.1)) & ~1;
+  REC.canvas=document.createElement("canvas"); REC.canvas.width=w; REC.canvas.height=ih+sh;
+  REC.g=REC.canvas.getContext("2d"); REC.ih=ih;
+}
+function drawComposite(){
+  const g=REC.g, c=REC.canvas, ih=REC.ih;
+  g.fillStyle="#0f1219"; g.fillRect(0,0,c.width,c.height);
+  g.imageSmoothingQuality="high"; g.drawImage(img,0,0,c.width,ih);
+  if (overlay.width) g.drawImage(overlay,0,0,c.width,ih);
+  if (scope.width) g.drawImage(scope,12,ih+8,c.width-24,c.height-ih-16);
+}
+function startRecorders(withAudio){
+  ensureCtx(); if (actx.state==="suspended") actx.resume();
+  setupComposite(); drawComposite();
+  const vs=REC.canvas.captureStream(30);
+  recDest.stream.getAudioTracks().forEach(t=>vs.addTrack(t));
+  const vt=pickType(VTYPES), vchunks=[];
+  REC.mr=new MediaRecorder(vs, vt ? { mimeType:vt, videoBitsPerSecond:6e6 } : { videoBitsPerSecond:6e6 });
+  REC.mr.ondataavailable=e=>{ if (e.data.size) vchunks.push(e.data); };
+  REC.vdone=new Promise(res=>{ REC.mr.onstop=()=>res(new Blob(vchunks,{ type:REC.mr.mimeType||vt||"video/webm" })); });
+  REC.amr=null;
+  if (withAudio){
+    const at=pickType(ATYPES), achunks=[];
+    REC.amr=new MediaRecorder(recDest.stream, at ? { mimeType:at } : {});
+    REC.amr.ondataavailable=e=>{ if (e.data.size) achunks.push(e.data); };
+    REC.adone=new Promise(res=>{ REC.amr.onstop=()=>res(new Blob(achunks,{ type:REC.amr.mimeType||at||"audio/webm" })); });
+    REC.amr.start(250);
+  }
+  clearInterval(REC.iv);
+  REC.iv=setInterval(()=>{ try { const f=position(); drawOverlay(f); drawScope(); drawComposite(); } catch (e) {} }, 1000/30);
+  REC.started=new Promise(res=>{ REC.mr.onstart=res; });
+  REC.mr.start(250); REC.active=true; REC.t0=performance.now();
+  document.querySelector(".panel").inert=true;
+  return REC.started;
+}
+async function stopRecorders(){
+  REC.active=false; clearInterval(REC.iv); document.querySelector(".panel").inert=false;
+  if (REC.mr && REC.mr.state!=="inactive") REC.mr.stop();
+  if (REC.amr && REC.amr.state!=="inactive") REC.amr.stop();
+  const video=await REC.vdone, audio=REC.amr ? await REC.adone : null;
+  return { video, audio };
+}
+
+async function onDownloadVideo(){
+  if (S.mode==="flash"){
+    if (REC.take) saveBlob(REC.take.video, `${REC.take.base}.${extOf(REC.take.video.type,false)}`);
+    return;
+  }
+  if (REC.exporting){ REC.cancelled=true; clearTimeout(REC.timer); finishExport(); return; }
+  if (!chans || !img) return;
+  pause(); offsetFrac=0;
+  REC.exporting=true; REC.cancelled=false;
+  updateDownloadUI();
+  await startRecorders(false);
+  await new Promise(r=>setTimeout(r,200));
+  if (!REC.exporting) return;
+  REC.t0=performance.now();
+  play(0);
+  REC.timer=setTimeout(finishExport, S.dur*1000+400);
+}
+async function finishExport(){
+  if (!REC.exporting) return;
+  const { video } = await stopRecorders();
+  REC.exporting=false; pause(); offsetFrac=0;
+  if (!REC.cancelled) { saveBlob(video, `${fileBase()}.${extOf(video.type,false)}`); $("status").textContent="Video saved"; }
+  else $("status").textContent="Video cancelled";
+  updateDownloadUI();
+}
+async function onDownloadAudio(){
+  if (S.mode!=="flash"){
+    if (!chans) return;
+    saveBlob(wavBlob(chans[0], chans[1], SR), `${fileBase()}.wav`); $("status").textContent="Sound saved"; return;
+  }
+  if (!REC.take || !REC.take.audio) return;
+  const base=REC.take.base;
+  try {
+    ensureCtx();
+    const ab=await actx.decodeAudioData(await REC.take.audio.arrayBuffer());
+    const L=ab.getChannelData(0), R=ab.numberOfChannels>1 ? ab.getChannelData(1) : L;
+    saveBlob(wavBlob(L, R, ab.sampleRate), `${base}.wav`);
+  } catch (e) {
+    saveBlob(REC.take.audio, `${base}.${extOf(REC.take.audio.type,true)}`);
+  }
+  $("status").textContent="Sound saved";
+}
+async function onRecord(){
+  if (!REC.active){
+    ensureFlash(); REC.take=null; startRecorders(true);
+    updateDownloadUI(); return;
+  }
+  const secs=(performance.now()-REC.t0)/1000;
+  const { video, audio } = await stopRecorders();
+  REC.take = { video, audio, base:`${fileBase()}-${new Date().toISOString().slice(11,19).replace(/:/g,"")}` };
+  $("status").textContent=`Take ready: ${secs.toFixed(1)} s`;
+  updateDownloadUI();
+}
+function updateDownloadUI(){
+  const flash=S.mode==="flash", rec=$("recBtn"), v=$("dlVideo"), a=$("dlAudio");
+  rec.hidden = !flash;
+  rec.classList.toggle("on", REC.active && flash);
+  rec.textContent = REC.active && flash ? "■ Stop recording" : "● Record";
+  rec.disabled = !canRecord || !recDestOk();
+  v.classList.toggle("busy", REC.exporting);
+  v.lastChild.textContent = REC.exporting ? "cancel" : "image + sound";
+  v.childNodes[1].textContent = REC.exporting ? "Recording video… " : "Download video ";
+  v.disabled = !canRecord || (flash ? !REC.take || REC.active : (!chans || (REC.active && !REC.exporting)));
+  a.disabled = flash ? !REC.take || REC.active : (!chans || REC.exporting);
+  $("dlNote").textContent = !canRecord ? "This browser can't record video; sound download still works."
+    : flash ? (REC.active ? "Recording: move over the image, then stop." : REC.take ? "Your last take is ready to download." : "Press Record, play with the flashlight, then stop to download the take.")
+    : "Video is recorded in real time, so keep this tab open while it runs.";
+}
+function recDestOk(){ return !actx || !!recDest; }
+
 function tick(){
   requestAnimationFrame(tick);
   const frac=position();
   $("time").textContent = `${(frac*S.dur).toFixed(2)} / ${S.dur.toFixed(2)} s`;
   try { if (img){ drawOverlay(frac); drawScope(); updateNow(frac); } } catch (e) { console.warn(e); }
+  if (REC.active){
+    const t=(performance.now()-REC.t0)/1000;
+    $("status").textContent = REC.exporting ? `Recording video ${Math.min(t,S.dur).toFixed(1)} / ${S.dur.toFixed(1)} s` : `Recording ${t.toFixed(1)} s`;
+  }
 }
 
 function updateMap(){
@@ -736,6 +900,9 @@ function init(){
     lastNowKey=""; render(true);
   }));
   $("play").addEventListener("click",toggle);
+  $("dlVideo").addEventListener("click",onDownloadVideo);
+  $("dlAudio").addEventListener("click",onDownloadAudio);
+  $("recBtn").addEventListener("click",onRecord);
   document.addEventListener("keydown",e=>{
     if (S.mode==="flash" && /^Arrow/.test(e.key)){
       const t=e.target; if (t.closest && t.closest("input, select")) return;
