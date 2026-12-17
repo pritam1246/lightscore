@@ -14,4 +14,13 @@ Three ways to hear an image:
 
 Load one of the built-in images or open, drop or paste your own. Click the image to jump; <kbd>Space</kbd> plays and pauses.
 
-Single self-contained `index.html`, Web Audio API, no build step.
+## Letters
+
+[`letters.html`](https://pritam1246.github.io/lightscore/letters.html) turns the *shape* of any written symbol into sound. The glyph's outline is traced as one closed curve z(t) = x(t) + i·y(t). Its Fourier series is played as stereo sound (left = x, right = y), so an XY oscilloscope draws the letter back. It ships with 13 scripts:
+
+- **Living:** Latin, Greek, Devanagari, Bengali
+- **Historical:** Phoenician, Brahmi, Runic, Ogham, Linear B, Egyptian hieroglyphs, Cuneiform, Glagolitic, Tifinagh
+
+You can also type any text, draw an invented glyph, or upload photos of inscriptions. Exports are a WAV and a CSV of shape descriptors. See [RESEARCH.md](RESEARCH.md) for the math and the research plan.
+
+Self-contained HTML pages (`index.html`, `letters.html`), Web Audio API, no build step.
